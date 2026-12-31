@@ -44,7 +44,7 @@ module.exports = {
       `🔑 Prefix: ${prefix}`,
       `⚙️ Node: ${process.version}`,
       `🕒 ${now}`,
-      "╰──── Admin: Ry Samir ────╯"
+      "╰──── Admin: Ryomen Sukuna☠ ────╯"
     ].join("\n");
 
     const effects = ["avatar_love", "avatar_anger", "avatar_laugh", "avatar_cry"];
