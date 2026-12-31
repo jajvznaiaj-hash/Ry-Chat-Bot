@@ -3168,9 +3168,11 @@ async function startBotInternal(
             return;
           }
 
+          global.RyChatBot.lastEventAt = Date.now();
+          const ryListenCb = createCallBackListen();
           global.RyChatBot.Listening =
             api.listenMqtt(
-              createCallBackListen()
+              (err, event) => { global.RyChatBot.lastEventAt = Date.now(); ryListenCb(err, event); }
             );
 
           global.RyChatBot.callBackListen =

@@ -170,6 +170,7 @@ global.RyChatBot.envGlobal = global.RyChatBot.configCommands.envGlobal;
 global.RyChatBot.envCommands = global.RyChatBot.configCommands.envCommands;
 global.RyChatBot.envEvents = global.RyChatBot.configCommands.envEvents;
 global.GoatBot = global.RyChatBot; // compatibility alias for store-installed commands
+try { require('./bot/uptimeGuard.js').start(); } catch (e) { console.log('[RY UPTIME] guard failed:', e.message); }
 
 const getText = global.utils.getText;
 

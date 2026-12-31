@@ -690,7 +690,7 @@ app.use(express.json({ limit: "5mb" }));
 app.use(require("./func/ryApiHub.js")); // Ry API hub for apis.json commands
 
 app.get("/uptime", (req, res) => res.json({ status: "ok", uptime: Math.round(process.uptime()) }));
-app.get("/health", (req, res) => res.json({ status: "ok", bot: bot.state }));
+app.get("/health", (req, res) => res.json({ status: "ok", bot: bot.state, uptimeHours: Math.round(process.uptime()/360)/10, ramMB: Math.round(process.memoryUsage().rss/1048576), restarts: bot.restarts || 0 }));
 
 app.get("/", (req, res) => {
 	res.setHeader("Content-Type", "text/html; charset=utf-8");

@@ -125,3 +125,15 @@ invited to. These settings reduce risk; they are not a guarantee.
 ## License
 
 MIT
+
+## 3-day uptime setup
+
+Built for long uptime: cache caps/TTL cleanup, MQTT watchdog reconnect,
+hourly memory watch, crash auto-restart, send gaps, autosticker/autoreact/
+typingindicator off. For 3 days you also need: a **fresh full cookie**
+(`c_user` + `xs`) in **private hosting only**, the **same cookie in ONE
+hosting only** (Railway OR Render, never both), and hosting that does not
+sleep (Render free sleeps ~15m; Railway trial credit can run out).
+Fork users: **Sync fork → Update branch**, then redeploy.
+Honest limit: if Facebook kills the session/checkpoints the account, no
+code can bring it back — fresh cookie + redeploy once.
