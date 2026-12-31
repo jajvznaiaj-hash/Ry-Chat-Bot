@@ -336,6 +336,19 @@ function hasRequiredCookies(appState) {
   return /^\d+$/.test(cUser) && xs !== "" && xs !== "deleted" && xs !== "...";
 }
 
+// Names only, never values: which required auth cookies are missing.
+function missingAuthCookies(appState) {
+  const val = key => {
+    const item = Array.isArray(appState) && appState.find(i => i && (i.key || i.name) === key);
+    return item ? String(item.value || "") : "";
+  };
+  const missing = [];
+  if (!/^\d+$/.test(val("c_user"))) missing.push("c_user");
+  const xs = val("xs");
+  if (!xs || xs === "deleted" || xs === "...") missing.push("xs");
+  return missing;
+}
+
 // One plain log line the owner can screenshot: [RY LOGOUT] reason=...
 function logoutReasonCode(error) {
   const text = getErrorText(error);
@@ -361,6 +374,7 @@ const AUTH_FAILURE_LIMIT = 3;
 let listenAuthErrorStreak = 0;
 let listenAuthErrorFirstAt = 0;
 let lastMqttEventAt = 0;
+let listenAuthWatchTimer = null;
 function noteListenAuthError(accountFile, error, where) {
   const code = logoutReasonCode(error);
   if (code === "checkpoint" || code === "restricted")
@@ -378,7 +392,51 @@ function noteListenAuthError(accountFile, error, where) {
     return scheduleRelogin(accountFile, error, where);
   }
   console.log(`[RY SESSION] listen auth error ${streak}/${AUTH_FAILURE_LIMIT} where=${where} - keeping listener, FCA auto-reconnect first, no fresh login. Quiet group / no event is NOT proof of logout.`);
+  // If no MQTT event arrives for 10 minutes after the first auth
+  // error, the session is probably really dead: one backoff relogin.
+  // Any real event before that clears the streak (see callBackListen).
+  if (!listenAuthWatchTimer) {
+    const firstAt = listenAuthErrorFirstAt;
+    listenAuthWatchTimer = setTimeout(() => {
+      listenAuthWatchTimer = null;
+      if (lastMqttEventAt >= firstAt) return;
+      if (checkpointStopped || deadSessionStopped) return;
+      console.log("[RY SESSION] no MQTT event for 10 minutes after auth error - one backoff relogin, same account.");
+      listenAuthErrorStreak = 0;
+      scheduleRelogin(accountFile, error, "listen-no-event-10m");
+    }, 10 * 60 * 1000);
+    if (listenAuthWatchTimer.unref) listenAuthWatchTimer.unref();
+  }
   return true;
+}
+
+// Lightweight session keep-alive: refresh fb_dtsg every 20 minutes if
+// the FCA supports it, else verify the exported appState still holds
+// c_user+xs. No presence, no seen/read marks, no message spam — those
+// are off on purpose (anti-restriction).
+function startSessionKeepAlive(api, accountFile) {
+  if (global.RyChatBot._sessionKeepAliveTimer) {
+    clearInterval(global.RyChatBot._sessionKeepAliveTimer);
+  }
+  console.log("[RY SESSION] single-instance rule: ek-i cookie Railway + Render / duijaygay chalale Facebook ekta session logout kore dey. Bot shudhu EK jaygay chalao (ekhon Railway).");
+  global.RyChatBot._sessionKeepAliveTimer = setInterval(async () => {
+    try {
+      if (checkpointStopped || deadSessionStopped) return;
+      if (typeof api.getFreshDtsg === "function") {
+        await api.getFreshDtsg();
+      } else if (typeof api.getAppState === "function") {
+        const state = api.getAppState();
+        const missing = missingAuthCookies(state);
+        if (missing.length) {
+          console.log(`[RY SESSION] keep-alive: auth cookie missing (${missing.join(", ")}) - session durbol, fresh full cookie private hosting-e dao.`);
+        }
+      }
+    } catch (e) {
+      // One failed refresh is not a logout; MQTT error path decides.
+      console.log(`[RY SESSION] keep-alive refresh failed (not logout proof): ${e && e.message ? e.message : e}`);
+    }
+  }, 20 * 60 * 1000);
+  if (global.RyChatBot._sessionKeepAliveTimer.unref) global.RyChatBot._sessionKeepAliveTimer.unref();
 }
 
 function logLogoutReason(error, where) {
@@ -2279,6 +2337,23 @@ async function startBotInternal(
     return;
   }
 
+  // Pre-login cookie guard: without c_user+xs there is no login to
+  // attempt. Calling Facebook login anyway only loops "Not logged
+  // in" and risks checkpoint. Stop, say exactly what is missing
+  // (names only), recheck in 5 minutes in case the owner fixes it.
+  if (!loginWithEmail && !hasRequiredCookies(appState)) {
+    const missing = missingAuthCookies(appState);
+    console.log(`[RY LOGIN] Cookie incomplete - missing: ${missing.join(", ")}. Login try korbo na (loop/checkpoint hobe). Fresh FULL cookie (c_user + xs shoho) shudhu private hosting-e dao, public Account.txt-te na. Ek-i cookie duijaygay chalio na.`);
+    if (!cookieWaitTimer) {
+      cookieWaitTimer = setTimeout(() => {
+        cookieWaitTimer = null;
+        loggedAccountProblems.clear();
+        startBot(false, preferredFile).catch(() => {});
+      }, 5 * 60 * 1000);
+    }
+    return;
+  }
+
   const accountId =
     getAccountIdFromAppState(
       appState
@@ -2600,6 +2675,8 @@ async function startBotInternal(
           );
         }
 
+        startSessionKeepAlive(api, accountFile);
+
         markAccountSuccess(
           accountFile
         );
@@ -2882,6 +2959,8 @@ async function startBotInternal(
           reloginAttempts = 0;
           authFailureStreak = 0;
           listenAuthErrorStreak = 0;
+          listenAuthErrorFirstAt = 0;
+          if (listenAuthWatchTimer) { clearTimeout(listenAuthWatchTimer); listenAuthWatchTimer = null; }
           lastMqttEventAt = Date.now();
 
           if (!event) {
