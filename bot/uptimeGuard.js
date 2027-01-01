@@ -48,9 +48,9 @@ function watchdog() {
     if (api && typeof api.stopListening === "function" && typeof g.callBackListen === "function") {
       api.stopListening(() => {
         try { g.Listening = api.listenMqtt(g.callBackListen); g.lastEventAt = Date.now(); }
-        catch (e) { console.log("[RY UPTIME] Re-listen failed, clean restart:", e.message); process.exit(2); }
+        catch (e) { console.log("[RY OFF?] Re-listen failed (bot off na, next watchdog-e abar try):", e.message); g.lastEventAt = Date.now(); }
       });
-    } else process.exit(2); // supervisor restarts same session
+    } else { console.log("[RY OFF?] MQTT listener nai/API nai - process off na kore wait, FCA reconnect / relogin nijei korbe."); g.lastEventAt = Date.now(); }
   } catch (e) { /* never crash */ }
 }
 function start() {

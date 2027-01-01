@@ -387,9 +387,14 @@ function startProject() {
 		if (code == 2 || bot.restartRequested) {
 			bot.state = "restarting";
 			bot.restarts++;
-			log.info("Restarting Project...");
-			pushLog("[WEB] Restarting project...", false);
-			setTimeout(startProject, 800);
+			// Code 2 used to restart instantly forever: a crash loop then
+			// hammered Facebook login and looked like bot off/logout.
+			const now2 = Date.now();
+			bot._exit2Times = (bot._exit2Times || []).filter(x => now2 - x < 10 * 60 * 1000);
+			bot._exit2Times.push(now2);
+			const delay2 = bot._exit2Times.length > 5 ? 60000 : 800;
+			pushLog("[RY OFF?] Bot restart code=" + code + " (" + bot._exit2Times.length + "x/10m) - auto-restart in " + Math.round(delay2/1000) + "s. Cookie/checkpoint hole log-e [RY SESSION] thakbe.", delay2 > 800);
+			setTimeout(startProject, delay2);
 		}
 		else {
 			// Unexpected crash must not leave the bot dead forever (looks
@@ -398,13 +403,17 @@ function startProject() {
 			bot._crashTimes = (bot._crashTimes || []).filter(t => now - t < 10 * 60 * 1000);
 			bot._crashTimes.push(now);
 			if (bot._crashTimes.length > 5) {
-				bot.state = "stopped";
-				pushLog("[WEB] Bot crashed 5+ times in 10m - auto-restart stopped, check logs (code " + code + ")", true);
+				// Never stop forever (that was a top "bot off hoy" cause):
+				// long backoff, then try again on its own.
+				bot.state = "restarting";
+				bot.restarts++;
+				pushLog("[RY OFF?] Bot crashed 5+ times in 10m (code " + code + (signal ? ", signal " + signal : "") + ") - 5m wait kore nijei abar start hobe, manual redeploy lagbe na.", true);
+				setTimeout(startProject, 5 * 60 * 1000);
 			} else {
 				bot.state = "restarting";
 				bot.restarts++;
 				const delay = Math.min(5000 * bot._crashTimes.length, 30000);
-				pushLog("[WEB] Bot process stopped (code " + code + (signal ? ", signal " + signal : "") + ") - auto-restart in " + Math.round(delay/1000) + "s", true);
+				pushLog("[RY OFF?] Bot process stopped code=" + code + (signal ? " signal=" + signal : "") + " - auto-restart in " + Math.round(delay/1000) + "s (hosting sleep / crash / OOM hole emon hoy).", true);
 				setTimeout(startProject, delay);
 			}
 		}
@@ -971,10 +980,10 @@ app.listen(PORT, "0.0.0.0", () => {
 	// Railway sets RAILWAY_PUBLIC_DOMAIN — no user setup needed).
 	// This reduces spin-downs but cannot guarantee 24/7 on free tier;
 	// an external uptime ping to /health is the stronger free option.
-	const selfUrl = process.env.RENDER_EXTERNAL_URL
+	const selfUrl = process.env.RY_PUBLIC_URL || process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL
 		|| (process.env.RAILWAY_PUBLIC_DOMAIN ? "https://" + process.env.RAILWAY_PUBLIC_DOMAIN : "");
 	if (selfUrl && typeof fetch === "function") {
-		const pingMs = Math.max(60000, Number(process.env.RY_KEEPALIVE_MS) || 10 * 60 * 1000);
+		const pingMs = Math.max(60000, Number(process.env.RY_KEEPALIVE_MS) || 5 * 60 * 1000);
 		const ping = () => fetch(selfUrl.replace(/\/$/, "") + "/health").catch(() => {});
 		setTimeout(ping, 30000).unref();
 		setInterval(ping, pingMs).unref();

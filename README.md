@@ -50,6 +50,32 @@ stays in your private fork.
 > If a cookie was ever exposed, change the account password / log out
 > all sessions and use a fresh cookie.
 
+## Cookie Editor / c3c cookie
+
+All of these work in `Account.txt` (private fork/hosting only, never public):
+
+- **Cookie-Editor**: open facebook.com logged in as the bot account →
+  Cookie-Editor extension → Export → **JSON** → paste the whole export
+  into `Account.txt`.
+- **c3c**: export/copy the appState JSON → paste it into `Account.txt`.
+- **Raw cookie string**: `c_user=...; xs=...; datr=...` also works.
+- **Netscape** `cookies.txt` export also works.
+
+The export must contain **`c_user` and `xs`** — if one is missing the log
+says `[RY COOKIE] ... missing: xs` (or `c_user`) and the bot waits instead
+of crash-looping. Export again from a logged-in facebook.com tab and paste
+the full export. One cookie in one place only: running the same cookie on
+Railway + Render/Altare at the same time logs the session out.
+
+## Bot off hoy kano? (why the bot goes off)
+
+Check the log line: `[RY OFF?]` = process/hosting restart (crash, OOM or
+free-hosting sleep — it auto-restarts with backoff, never stops forever),
+`[RY SESSION]` / `[RY CHECKPOINT]` = Facebook killed the cookie session
+(expired, checkpoint, or same cookie in two places — fresh full cookie in
+private `Account.txt`, redeploy once). Free hosting can still sleep and
+Facebook can still checkpoint an account; no code can guarantee no logout.
+
 ## Install
 
 ```bash
@@ -64,7 +90,7 @@ npm start
 
 ## Commands
 
-152 commands are in the keep/load list (`keepCommands.json`), including
+127 commands are in the keep/load list (`keepCommands.json`), including
 help, ping, uptime, effect, baby, slot, song, bet, shell, wl, avatar and
 ffinfo. Run `.help` in Messenger for the full category-wise list.
 Without the prefix, commands work for admin/owner only.

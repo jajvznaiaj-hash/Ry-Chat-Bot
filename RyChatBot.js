@@ -7,7 +7,8 @@
 
 const { compact: compactLog } = require('./logger/log.js');
 process.on('unhandledRejection', error => console.log('[unhandledRejection]', compactLog(error)));
-process.on('uncaughtException', error => { console.log('[uncaughtException]', compactLog(error)); setTimeout(() => process.exit(2), 500); }); // clean restart via supervisor, never limp on broken
+let _uncaughtTimes = [];
+process.on('uncaughtException', error => { _uncaughtTimes = _uncaughtTimes.filter(x => Date.now() - x < 5 * 60 * 1000); _uncaughtTimes.push(Date.now()); console.log('[RY OFF?] uncaughtException #' + _uncaughtTimes.length + ' (bot off hobe na, cholbe):', compactLog(error)); if (_uncaughtTimes.length >= 20) { console.log('[RY OFF?] 20+ uncaught in 5m - clean restart, supervisor firiye anbe.'); process.exit(2); } });
 
 const axios = require("axios");
 const fs = require("fs-extra");

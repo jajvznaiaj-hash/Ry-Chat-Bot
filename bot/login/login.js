@@ -13,6 +13,7 @@ let Canvas = null;
 try { Canvas = defaultRequire("canvas"); } catch (_) { console.log("[RY LOGIN] canvas native module nai, QR image login off, bot cholbe."); }
 const fcaPackageName = "ry-fca0.1";
 const fca = defaultRequire("ry-fca0.1");
+const { stripInstructionLines, cookieStringToAppState, netScapeToAppState, detectAndParseAccount, hasRequiredCookies, missingAuthCookies } = defaultRequire("./cookieParser.js"); // Cookie-Editor / c3c / raw / Netscape (author Ry Samir)
 
 function printBootBanner() {
   const cfg = (global.RyChatBot && global.RyChatBot.config) || {};
@@ -324,30 +325,8 @@ function getSessionSavePath(accountFile) {
   return accountFile ? getAccountPath(accountFile) : null;
 }
 
-function hasRequiredCookies(appState) {
-  if (!Array.isArray(appState) || appState.length === 0) return false;
-  const val = key => {
-    const item = appState.find(i => i && (i.key || i.name) === key);
-    return item ? String(item.value || "") : "";
-  };
-  const cUser = val("c_user"), xs = val("xs");
-  // datr is optional: many cookie exports (like other forks accept)
-  // only carry c_user + xs, and Facebook sets datr itself on login.
-  return /^\d+$/.test(cUser) && xs !== "" && xs !== "deleted" && xs !== "...";
-}
 
 // Names only, never values: which required auth cookies are missing.
-function missingAuthCookies(appState) {
-  const val = key => {
-    const item = Array.isArray(appState) && appState.find(i => i && (i.key || i.name) === key);
-    return item ? String(item.value || "") : "";
-  };
-  const missing = [];
-  if (!/^\d+$/.test(val("c_user"))) missing.push("c_user");
-  const xs = val("xs");
-  if (!xs || xs === "deleted" || xs === "...") missing.push("xs");
-  return missing;
-}
 
 // One plain log line the owner can screenshot: [RY LOGOUT] reason=...
 function logoutReasonCode(error) {
@@ -830,20 +809,6 @@ function getAccountPath(
 // their real cookie UNDER those lines instead of deleting them, so
 // instruction/comment lines are ignored and only the cookie is read.
 // Netscape "#HttpOnly_" cookie lines are real cookies, kept as-is.
-function stripInstructionLines(content) {
-  return String(content || "")
-    .replace(/^\uFEFF/, "")
-    .split(/\r?\n/)
-    .filter(line => {
-      const t = line.trim();
-      if (!t) return false;
-      if (t.startsWith("//")) return false;
-      if (t.startsWith("#") && !/^#HttpOnly_/i.test(t)) return false;
-      return true;
-    })
-    .join("\n")
-    .trim();
-}
 
 const loggedAccountProblems = new Set();
 
@@ -864,13 +829,13 @@ function accountFileProblem(file) {
         return item ? String(item.value || "") : "";
       };
       if (["c_user", "xs", "datr"].some(k => val(k) === "...")) return "placeholder";
-      return hasRequiredCookies(parsed.data) ? null : "invalid";
+      return hasRequiredCookies(parsed.data) ? null : "missing:" + (parsed.missing||[]).join(",");
     }
-    if (parsed.type === "cookieString") {
+    if (parsed.type === "cookieString" || parsed.type === "netscape") {
       if (/(?:c_user|xs|datr)=\.\.\.(?:;|$)/.test(content)) return "placeholder";
-      return /(?:^|[;\n])\s*c_user\s*=\s*\d+/.test(content) && /(?:^|[;\n])\s*xs\s*=\s*[^;\s]+/.test(content) ? null : "invalid";
+      return parsed.missing && parsed.missing.length ? "missing:" + parsed.missing.join(",") : null;
     }
-    return parsed.type === "token" || parsed.type === "netscape" ? null : "invalid";
+    return parsed.type === "token" ? null : "invalid";
   } catch {
     return "invalid";
   }
@@ -885,8 +850,10 @@ function logAccountFileProblem(file, problem) {
     let size = 0;
     try { size = statSync(file).size; } catch {}
     log.warn("LOGIN", `${name} is ${problem === "empty" ? "empty" : "a placeholder"} (${size} bytes, cookie nai) — open Account.txt, delete the instruction lines and paste your own bot cookie/appState JSON there, then redeploy. Trying the next cookie source...`);
+  } else if (problem.startsWith("missing:")) {
+    log.warn("LOGIN", `[RY COOKIE] ${name} cookie incomplete - missing: ${problem.slice(8)}. Cookie-Editor/c3c theke FULL export nao (c_user + xs shoho), shudhu PRIVATE Account.txt-te paste koro. Login try hobe na, FATAL loop-o na. Trying the next cookie source...`);
   } else if (problem === "invalid") {
-    log.warn("LOGIN", `${name} does not contain a valid cookie (needs c_user/xs/datr). Trying the next cookie source...`);
+    log.warn("LOGIN", `${name} does not contain a valid cookie (needs c_user + xs; Cookie-Editor JSON / c3c appState / raw cookie string / Netscape - shob cholbe). Trying the next cookie source...`);
   }
 }
 
@@ -902,9 +869,8 @@ function isUsableAccountFile(file) {
     const parsed = detectAndParseAccount(content);
     if (!parsed) return false;
     if (parsed.type === "appState") return hasRequiredCookies(parsed.data);
-    if (parsed.type === "cookieString") {
-      return /(?:^|[;\n])\s*c_user\s*=\s*\d+/.test(content) && /(?:^|[;\n])\s*xs\s*=\s*[^;\s]+/.test(content);
-    }
+    if (parsed.type === "cookieString" || parsed.type === "netscape")
+      return !(parsed.missing && parsed.missing.length);
     return parsed.type === "token";
   } catch {
     return false;
@@ -1097,224 +1063,10 @@ function readAccountFile(
   }
 }
 
-function isNetScapeCookie(
-  str
-) {
-  return /(.+)\t(1|TRUE|true)\t([\w\/.-]*)\t(1|TRUE|true)\t\d+\t([\w-]+)\t(.+)/i.test(
-    str
-  );
-}
 
-function netScapeToAppState(
-  cookieData
-) {
-  const cookies = [];
 
-  const lines =
-    cookieData.split("\n");
 
-  for (const line of lines) {
-    if (
-      line
-        .trim()
-        .startsWith("#")
-    ) {
-      continue;
-    }
 
-    const fields =
-      line
-        .split("\t")
-        .map(s => s.trim());
-
-    if (
-      fields.length < 7
-    ) {
-      continue;
-    }
-
-    let creation;
-
-    try {
-      creation =
-        new Date(
-          Number(fields[4]) *
-            1000
-        ).toISOString();
-    } catch {
-      creation =
-        new Date().toISOString();
-    }
-
-    cookies.push({
-      key: fields[5],
-      value: fields.slice(6).join("\t"),
-      expirationDate: Number(fields[4]) || undefined,
-      secure: /^(true|1)$/i.test(fields[3]),
-      domain: fields[0],
-      path: fields[2],
-      // Netscape field 2 = include-subdomains; TRUE = domain cookie.
-      hostOnly:
-        !/^(true|1)$/i.test(fields[1]),
-      creation,
-      lastAccessed:
-        new Date().toISOString()
-    });
-  }
-
-  return cookies;
-}
-
-function cookieStringToAppState(
-  cookieString
-) {
-  return String(cookieString)
-    .trim()
-    .replace(/^cookie:\s*/i, "")
-    .split(/[;\n]/)
-    .map(pair => {
-      const idx =
-        pair.indexOf("=");
-
-      if (idx === -1) {
-        return null;
-      }
-
-      const key =
-        pair
-          .slice(0, idx)
-          .trim();
-
-      let value =
-        pair
-          .slice(idx + 1)
-          .trim();
-      if (!/^[A-Za-z0-9_-]+$/.test(key)) return null;
-      if (/^(expires|max-age|domain|path|secure|httponly|samesite)$/i.test(key)) return null;
-      if (value === "...") return null;
-      if (value.length > 1 && value[0] === '"' && value[value.length - 1] === '"') value = value.slice(1, -1);
-
-      if (!key || !value) {
-        return null;
-      }
-
-      return {
-        key,
-        value,
-        // Domain cookie, NOT host-only: hostOnly on bare facebook.com
-        // meant the jar never sent these to www.facebook.com, so a
-        // fresh cookie-string login always landed on the login page.
-        domain:
-          ".facebook.com",
-        path: "/",
-        hostOnly: false,
-        creation:
-          new Date().toISOString(),
-        lastAccessed:
-          new Date().toISOString()
-      };
-    })
-    .filter(Boolean);
-}
-
-function tryParseJSONAppState(
-  content
-) {
-  try {
-    const parsed =
-      JSON.parse(content);
-    let arr = null;
-    if (Array.isArray(parsed)) arr = parsed;
-    else if (parsed && Array.isArray(parsed.cookies)) arr = parsed.cookies;
-    else if (parsed && Array.isArray(parsed.appState)) arr = parsed.appState;
-    else if (parsed && Array.isArray(parsed.data)) arr = parsed.data;
-    else if (parsed && typeof parsed === "object") {
-      arr = Object.keys(parsed)
-        .filter(k => typeof parsed[k] === "string" || typeof parsed[k] === "number")
-        .map(k => ({ key: k, value: String(parsed[k]), domain: ".facebook.com", path: "/", hostOnly: false }));
-    }
-    if (!arr || arr.length === 0) return null;
-    if (!arr.some(item => item && (item.key || item.name))) return null;
-    return arr
-      .map(item => {
-        if (!item || typeof item !== "object") return null;
-        const copy = { ...item };
-        if (copy.name && !copy.key) copy.key = copy.name;
-        delete copy.name;
-        return {
-          key: copy.key,
-          value: copy.value,
-          domain: copy.domain || ".facebook.com",
-          path: copy.path || "/",
-          hostOnly: copy.hostOnly !== undefined ? copy.hostOnly : false,
-          // Preserve expiry/secure — dropping them (or FCA honouring a
-          // past expiry) silently lost session cookies.
-          expires: copy.expires,
-          expirationDate: copy.expirationDate,
-          secure: copy.secure,
-          creation: copy.creation || new Date().toISOString(),
-          lastAccessed: copy.lastAccessed || new Date().toISOString()
-        };
-      })
-      .filter(Boolean);
-  } catch {
-    return null;
-  }
-}
-
-function detectAndParseAccount(
-  content
-) {
-  content = stripInstructionLines(content).replace(/^cookie:\s*/i, "");
-  if (!content) {
-    return null;
-  }
-
-  const json =
-    tryParseJSONAppState(
-      content
-    );
-
-  if (json) {
-    return {
-      type: "appState",
-      data: json
-    };
-  }
-
-  if (
-    content
-      .trim()
-      .startsWith("EAAAA")
-  ) {
-    return {
-      type: "token",
-      data:
-        content.trim()
-    };
-  }
-
-  if (
-    isNetScapeCookie(content)
-  ) {
-    return {
-      type: "netscape",
-      data: content
-    };
-  }
-
-  if (
-    /(?:^|[;\n])\s*c_user\s*=\s*\d+/.test(content) &&
-    /(?:^|[;\n])\s*xs\s*=\s*\S+/.test(content)
-  ) {
-    return {
-      type: "cookieString",
-      data: content
-    };
-  }
-
-  return null;
-}
 //created by Ry Samir 
 async function getAppStateFromFile(
   filePath
@@ -3369,32 +3121,11 @@ global.RyChatBot.getCurrentAccount =
     };
   };
 
-process.on(
-  "exit",
-  code => {
-    if (code === 2) {
-      setTimeout(
-        () => {
-          require(
-            "child_process"
-          ).fork(
-            process.argv[1],
-            process.argv.slice(
-              2
-            ),
-            {
-              env:
-                process.env,
-              stdio:
-                "inherit"
-            }
-          );
-        },
-        1500
-      );
-    }
-  }
-);
+process.on("exit", code => {
+  // Supervisor (index.js) restarts the bot; forking here never ran
+  // (timers do not fire after exit) and would double-login the cookie.
+  try { console.log(`[RY OFF?] bot process exit code=${code} uptime=${Math.round(process.uptime())}s - supervisor auto-restart korbe. Bar bar hole uporer [RY LOGIN]/[RY SESSION] line dekho: cookie expired, checkpoint, ba ek-i cookie duijaygay.`); } catch {}
+});
 
 process.on(
   "unhandledRejection",
