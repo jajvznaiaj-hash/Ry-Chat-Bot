@@ -13,7 +13,7 @@ let Canvas = null;
 try { Canvas = defaultRequire("canvas"); } catch (_) { console.log("[RY LOGIN] canvas native module nai, QR image login off, bot cholbe."); }
 const fcaPackageName = "ry-fca0.1";
 const fca = defaultRequire("ry-fca0.1");
-const { stripInstructionLines, cookieStringToAppState, netScapeToAppState, detectAndParseAccount, hasRequiredCookies, missingAuthCookies } = defaultRequire("./cookieParser.js"); // Cookie-Editor / c3c / raw / Netscape (author Ry Samir)
+const { stripInstructionLines, cookieStringToAppState, netScapeToAppState, detectAndParseAccount, hasRequiredCookies, missingAuthCookies, withMessengerCopies } = defaultRequire("./cookieParser.js"); // Cookie-Editor / c3c / raw / Netscape (author Ry Samir)
 
 function printBootBanner() {
   const cfg = (global.RyChatBot && global.RyChatBot.config) || {};
@@ -125,7 +125,10 @@ function filterKeysAppState(appState) {
     const copy = { ...item };
     if (copy.name && !copy.key) copy.key = copy.name;
     delete copy.name;
-    if (!copy.domain) copy.domain = "facebook.com";
+    if (!copy.domain || /^(www\.|m\.|mbasic\.)?facebook\.com$/i.test(copy.domain)) copy.domain = ".facebook.com";
+    if (/^(www\.)?messenger\.com$/i.test(copy.domain)) copy.domain = ".messenger.com";
+    copy.hostOnly = false;
+    if (typeof copy.value === "string" && /%25[0-9A-Fa-f]{2}/.test(copy.value)) { try { copy.value = decodeURIComponent(copy.value); } catch {} }
     if (!copy.path) copy.path = "/";
     return copy;
   });
@@ -2150,10 +2153,8 @@ async function startBotInternal(
       appState
     );
 
-  appState =
-    filterKeysAppState(
-      appState
-    );
+  appState = withMessengerCopies(filterKeysAppState(appState));
+  console.log("[RY COOKIE] appState cookies=" + appState.length + " domains=" + [...new Set(appState.map(i=>i.domain))].join(","));
 
   const actualFile =
     loginWithEmail
@@ -2279,6 +2280,8 @@ async function startBotInternal(
         // a different UA looks like a new device), and the session file FCA
         // writes refreshed cookies to (volume path when available).
         autoReconnect: true,
+        listenEvents: true,
+        selfListenEvent: true,
         userAgent: facebookAccount.userAgent || undefined,
         appStateFile: getSessionSavePath(accountFile) || undefined
       }
@@ -2961,6 +2964,7 @@ async function startBotInternal(
 
           global.RyChatBot.lastEventAt = Date.now();
           const ryListenCb = createCallBackListen();
+          console.log("[RY LISTEN] MQTT listen start (c3c/Cookie-Editor ok, group-e .uptime test koro, bot-er nijer ID theke na)");
           global.RyChatBot.Listening =
             api.listenMqtt(
               (err, event) => { global.RyChatBot.lastEventAt = Date.now(); ryListenCb(err, event); }
