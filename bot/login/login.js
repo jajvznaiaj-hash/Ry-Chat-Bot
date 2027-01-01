@@ -410,13 +410,52 @@ function noteListenAuthError(accountFile, error, where) {
   return true;
 }
 
-// Lightweight session keep-alive: refresh fb_dtsg every 20 minutes if
+// Lightweight session keep-alive: refresh fb_dtsg every 6 hours if
+// (v0.1.3 fix: every 20m was a full page load whose token was discarded
+// by old FCA — excess page loads from hosting IP look like automation.
+// fb_dtsg stays valid for days; MQTT keepalive holds the session.)
 // the FCA supports it, else verify the exported appState still holds
 // c_user+xs. No presence, no seen/read marks, no message spam — those
 // are off on purpose (anti-restriction).
 function startSessionKeepAlive(api, accountFile) {
   if (global.RyChatBot._sessionKeepAliveTimer) {
     clearInterval(global.RyChatBot._sessionKeepAliveTimer);
+  }
+  // Auth-cookie watchdog (logout fix): published ry-fca0.1 v0.1.0 has no
+  // HTTP-layer guard, so a transient logged-out response can delete
+  // c_user/xs/datr/fbl_st from the live jar and the bot "logs out" hours
+  // later. Snapshot auth cookies at login, check every 60s, restore any
+  // deleted/emptied one into the jar. Rotated (new valid) values are kept
+  // and become the new snapshot. Values are never logged.
+  try {
+    const AUTH = ["c_user", "xs", "datr", "fbl_st"];
+    const snap = {};
+    const readState = () => (typeof api.getAppState === "function" ? api.getAppState() : []);
+    for (const c of readState()) {
+      const k = c.key || c.name;
+      if (AUTH.includes(k) && c.value && c.value !== "deleted") snap[k] = String(c.value);
+    }
+    if (global.RyChatBot._authWatchdogTimer) clearInterval(global.RyChatBot._authWatchdogTimer);
+    global.RyChatBot._authWatchdogTimer = setInterval(() => {
+      try {
+        if (checkpointStopped || deadSessionStopped) return;
+        const state = readState();
+        const jar = api._ctx && api._ctx.jar;
+        for (const k of AUTH) {
+          const cur = state.find(c => (c.key || c.name) === k);
+          if (cur && cur.value && cur.value !== "deleted") { snap[k] = String(cur.value); continue; }
+          if (snap[k] && jar && typeof jar.setCookie === "function") {
+            try { jar.setCookie(`${k}=${snap[k]}; Path=/; Domain=.facebook.com`, "https://www.facebook.com"); } catch {}
+            try { jar.setCookie(`${k}=${snap[k]}; Path=/; Domain=.messenger.com`, "https://www.messenger.com"); } catch {}
+            console.log(`[RY SESSION] auth watchdog: ${k} deleted from jar, restored (logout prevented).`);
+          }
+        }
+      } catch {}
+    }, 60 * 1000);
+    if (global.RyChatBot._authWatchdogTimer.unref) global.RyChatBot._authWatchdogTimer.unref();
+    console.log("[RY SESSION] auth-cookie watchdog active (60s).");
+  } catch (e) {
+    console.log(`[RY SESSION] auth watchdog setup failed: ${e && e.message ? e.message : e}`);
   }
   console.log("[RY SESSION] single-instance rule: ek-i cookie Railway + Render / duijaygay chalale Facebook ekta session logout kore dey. Bot shudhu EK jaygay chalao (ekhon Railway).");
   global.RyChatBot._sessionKeepAliveTimer = setInterval(async () => {
@@ -435,7 +474,7 @@ function startSessionKeepAlive(api, accountFile) {
       // One failed refresh is not a logout; MQTT error path decides.
       console.log(`[RY SESSION] keep-alive refresh failed (not logout proof): ${e && e.message ? e.message : e}`);
     }
-  }, 20 * 60 * 1000);
+  }, 6 * 60 * 60 * 1000);
   if (global.RyChatBot._sessionKeepAliveTimer.unref) global.RyChatBot._sessionKeepAliveTimer.unref();
 }
 

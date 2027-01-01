@@ -56,7 +56,7 @@
     "undici": "^8.4.0",
     "ws": "^8.18.1",
     "yumi-json-bigint": "^1.0.0",
-    "ry-fca0.1": "^0.1.0"
+    "ry-fca0.1": "^0.1.5"
   },
   "scripts": {
     "start": "node index.js",
